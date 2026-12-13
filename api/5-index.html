@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accumulation strategy backtest</title>
+<style>
+  :root {
+    --ink: #14213d; --muted: #5b6474; --line: #dfe3ea; --bg: #f7f8fa;
+    --strategy: #1f6feb; --benchmark: #b45309;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 64px; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  p.lede { margin: 0 0 24px; color: var(--muted); }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 18px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+  label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; }
+  select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; min-width: 170px; }
+  button {
+    font: inherit; font-weight: 600; padding: 9px 20px; border: 0; border-radius: 8px;
+    background: var(--strategy); color: #fff; cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: default; }
+  .summary { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 6px; color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 9px 8px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  tr.benchmark td { color: var(--benchmark); }
+  tr.strategy td { font-weight: 600; }
+  .headline { font-size: 20px; font-weight: 700; margin: 0 0 4px; }
+  .headline small { font-size: 13px; font-weight: 500; color: var(--muted); }
+  svg { width: 100%; height: auto; display: block; }
+  .legend { display: flex; gap: 18px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
+  .legend .l-strategy::before { background: var(--strategy); }
+  .legend .l-benchmark::before { background: var(--benchmark); }
+  .legend .l-invested::before { background: #9aa3b2; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; font-weight: 600; }
+  code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .foot { color: var(--muted); font-size: 12.5px; }
+  .err { color: #b42318; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Accumulation strategy backtest</h1>
+  <p class="lede">An EMA-band accumulation strategy against a fixed-interval benchmark that receives the same total capital, invested every Friday at the close.</p>
+
+  <div class="panel">
+    <div class="controls">
+      <div>
+        <label for="index">Index</label>
+        <select id="index">
+          <option value="sensex" selected>S&amp;P BSE Sensex</option>
+          <option value="nifty50">Nifty 50</option>
+        </select>
+      </div>
+      <div>
+        <label for="years">Window</label>
+        <select id="years">
+          <option value="5">5 years</option>
+          <option value="10">10 years</option>
+          <option value="15">15 years</option>
+          <option value="20" selected>20 years</option>
+        </select>
+      </div>
+      <button id="run">Run</button>
+    </div>
+  </div>
+
+  <div class="panel" id="results" hidden>
+    <p class="headline" id="headline"></p>
+    <div class="summary" id="summary"></div>
+    <table>
+      <thead>
+        <tr>
+          <th>Stream</th>
+          <th>Capital in</th>
+          <th>Return (XIRR)</th>
+          <th>Final value</th>
+          <th>vs benchmark</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="panel" id="chartPanel" hidden>
+    <p class="headline" style="font-size:16px">Capital in and portfolio value <small>daily strategy</small></p>
+    <svg id="chart" viewBox="0 0 900 320" role="img" aria-label="Capital invested and portfolio value over time"></svg>
+    <div class="legend">
+      <span class="l-invested">capital invested</span>
+      <span class="l-strategy">portfolio value</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <details open>
+      <summary>How the strategy works</summary>
+      <p>Each trading day the strategy looks at the close against six exponential moving averages and invests the amount for the deepest one it sits below:</p>
+      <table style="max-width:520px">
+        <tbody>
+          <tr><td>Close above every EMA</td><td>Rs 10</td></tr>
+          <tr><td>Below EMA-10</td><td>Rs 20</td></tr>
+          <tr><td>Below EMA-20</td><td>Rs 30</td></tr>
+          <tr><td>Below EMA-30</td><td>Rs 40</td></tr>
+          <tr><td>Below EMA-50</td><td>Rs 50</td></tr>
+          <tr><td>Below EMA-100</td><td>Rs 100</td></tr>
+          <tr><td>Below EMA-200</td><td>Rs 200</td></tr>
+        </tbody>
+      </table>
+      <p>Only the deepest band pays, never the sum. On any day the index falls more than 2.5%, a Rs 500 lump is added on top of that band's amount. The weekly strategy uses the same amounts but checks once a week, on the last trading day of the week.</p>
+      <p><strong>Benchmark.</strong> The strategy's total capital for the window is divided by the number of weekly intervals in it, and that fixed amount is invested every Friday at the close. Both sides then put in exactly the same money, so the comparison is on return, not on how much cash each one deploys.</p>
+      <p><strong>Return.</strong> XIRR: the constant annual rate that equates the dated investments to the final value. Final value is units bought times the last close, with no dividends, costs or taxes.</p>
+    </details>
+  </div>
+
+  <p class="foot" id="foot"></p>
+</main>
+
+<script>
+const fmtInr = n => "Rs " + Math.round(n).toLocaleString("en-IN");
+const fmt2 = n => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const el = id => document.getElementById(id);
+
+async function run() {
+  const btn = el("run");
+  btn.disabled = true;
+  btn.textContent = "Running";
+  try {
+    const index = el("index").value;
+    const years = el("years").value;
+    const res = await fetch(`/api/run?index=${encodeURIComponent(index)}&years=${encodeURIComponent(years)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "request failed");
+    render(data);
+  } catch (err) {
+    el("results").hidden = false;
+    el("headline").innerHTML = '<span class="err">Could not run: ' + err.message + "</span>";
+    el("rows").innerHTML = "";
+    el("summary").innerHTML = "";
+    el("chartPanel").hidden = true;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run";
+  }
+}
+
+function render(data) {
+  const daily = data.variants[0];
+  const weekly = data.variants[1];
+  el("headline").innerHTML = `${data.label}, ${data.years} years
+    <small>${data.start} to ${data.end}</small>`;
+  el("summary").innerHTML =
+    `<span>${data.trading_days.toLocaleString("en-IN")} trading days</span>
+     <span>${data.weekly_intervals.toLocaleString("en-IN")} weekly intervals</span>
+     <span>${data.crash_days} days below -2.5%</span>
+     <span>last close ${fmt2(data.end_close)}</span>`;
+
+  const rows = [
+    { name: "Daily strategy", v: daily, cls: "strategy" },
+    { name: "Weekly strategy", v: weekly, cls: "strategy" },
+    { name: "Benchmark (Friday)", v: null, cls: "benchmark", b: daily },
+  ];
+  el("rows").innerHTML = rows.map(r => {
+    if (r.v) {
+      return `<tr class="${r.cls}">
+        <td>${r.name}</td>
+        <td>${fmtInr(r.v.capital)}</td>
+        <td>${r.v.xirr.toFixed(2)}%</td>
+        <td>${fmtInr(r.v.final_value)}</td>
+        <td>${r.v.alpha_pp >= 0 ? "+" : ""}${r.v.alpha_pp.toFixed(2)} pp</td>
+      </tr>`;
+    }
+    return `<tr class="${r.cls}">
+      <td>${r.name} <span style="font-weight:400">(${fmtInr(r.b.benchmark_per_week)} a week)</span></td>
+      <td>${fmtInr(r.b.benchmark_capital)}</td>
+      <td>${r.b.benchmark_xirr.toFixed(2)}%</td>
+      <td>${fmtInr(r.b.benchmark_final_value)}</td>
+      <td>same capital</td>
+    </tr>`;
+  }).join("");
+
+  el("results").hidden = false;
+  el("chartPanel").hidden = false;
+  drawChart(data.series);
+  el("foot").textContent = `Data: daily closes for ${data.label}, ${data.start} to ${data.end}. ` +
+    "The 20-year window needs data from 2000 so the 200-day average is warmed up. " +
+    "Index price only: no dividends, no brokerage, no tax.";
+}
+
+function drawChart(series) {
+  const svg = el("chart");
+  const W = 900, H = 320, padL = 76, padR = 16, padT = 12, padB = 28;
+  const n = series.dates.length;
+  if (!n) { svg.innerHTML = ""; return; }
+  const maxY = Math.max(...series.value, ...series.invested) * 1.04;
+  const x = i => padL + (W - padL - padR) * (n === 1 ? 0 : i / (n - 1));
+  const y = v => H - padB - (H - padT - padB) * (v / maxY);
+  const path = arr => arr.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => maxY * f);
+  const grid = ticks.map(t =>
+    `<line x1="${padL}" x2="${W - padR}" y1="${y(t)}" y2="${y(t)}" stroke="#e6e9ef" stroke-width="1"/>
+     <text x="${padL - 8}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="#5b6474">${shortNum(t)}</text>`).join("");
+  const labelIdx = [0, Math.floor((n - 1) / 2), n - 1];
+  const xlabels = labelIdx.map(i =>
+    `<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === n - 1 ? "end" : "middle"}" font-size="11" fill="#5b6474">${series.dates[i]}</text>`).join("");
+  svg.innerHTML = `${grid}
+    <path d="${path(series.invested)}" fill="none" stroke="#9aa3b2" stroke-width="2" stroke-dasharray="5 4"/>
+    <path d="${path(series.value)}" fill="none" stroke="#1f6feb" stroke-width="2.5"/>
+    ${xlabels}`;
+}
+
+function shortNum(v) {
+  if (v >= 1e7) return (v / 1e7).toFixed(1) + " cr";
+  if (v >= 1e5) return (v / 1e5).toFixed(1) + " L";
+  if (v >= 1e3) return (v / 1e3).toFixed(0) + "k";
+  return Math.round(v);
+}
+
+el("run").addEventListener("click", run);
+el("index").addEventListener("change", run);
+el("years").addEventListener("change", run);
+run();
+</script>
+</body>
+</html>
